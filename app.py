@@ -1,13 +1,32 @@
-from flask import Flask, render_template, request, url_for
+import sys
 import os
+
+# Add system Python's site-packages to path to use working TensorFlow installation
+sys_python_site = r"C:\Users\soura\AppData\Local\Programs\Python\Python313\Lib\site-packages"
+if sys_python_site not in sys.path:
+    sys.path.insert(0, sys_python_site)
+
+from flask import Flask, render_template, request, url_for
 import numpy as np
 import json
 from uuid import uuid4
 from PIL import Image, UnidentifiedImageError
-from keras.preprocessing import image
-from keras.models import load_model
+import tensorflow as tf
+from keras.preprocessing import image as keras_image
 from werkzeug.utils import secure_filename
 import pickle
+
+# Monkey patch to fix Keras 3 compatibility issue with quantization_config
+import keras
+from keras import layers
+
+original_dense_init = layers.Dense.__init__
+
+def patched_dense_init(self, units, **kwargs):
+    kwargs.pop('quantization_config', None)
+    original_dense_init(self, units, **kwargs)
+
+layers.Dense.__init__ = patched_dense_init
 
 # -------------------- INIT --------------------
 app = Flask(__name__)
@@ -17,7 +36,7 @@ app.config["UPLOAD_FOLDER"] = UPLOAD_FOLDER
 os.makedirs(app.config["UPLOAD_FOLDER"], exist_ok=True)
 
 # -------------------- LOAD MODELS --------------------
-image_model = load_model("best_skin_model.keras", compile=False)
+image_model = tf.keras.models.load_model("best_skin_model.keras", compile=False)
 symptom_model = pickle.load(open("symptoms_model.pkl", "rb"))
 
 # Load classes
@@ -34,8 +53,8 @@ symptom_columns = [
 
 # -------------------- FUNCTIONS --------------------
 def predict_image(img_path):
-    img = image.load_img(img_path, target_size=(224,224))
-    img_array = image.img_to_array(img) / 255.0
+    img = keras_image.load_img(img_path, target_size=(224,224))
+    img_array = keras_image.img_to_array(img) / 255.0
     img_array = np.expand_dims(img_array, axis=0)
 
     pred = image_model.predict(img_array)
